@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Endless Runner Lite</title>
+<style>
+  body { margin:0; display:flex; justify-content:center; align-items:flex-start; background:#87ceeb; font-family:Arial, sans-serif; }
+  canvas { background:#fff; border:3px solid #000; margin-top:20px; display:block; }
+  #score, #leaderboard { font-size:18px; font-weight:bold; margin:10px; }
+  #coins { font-size:18px; font-weight:bold; margin:10px; color:gold; }
+</style>
+</head>
+<body>
+<div>
+  <div id="score">Score: 0</div>
+  <div id="coins">Coins: 0</div>
+  <div id="leaderboard"><h3>Top 100 Scores</h3><ol id="scoresList"></ol></div>
+</div>
+<canvas id="gameCanvas" width="400" height="300"></canvas>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+<script>
+// Firebase setup
+const firebaseConfig = {
+  apiKey: "AIzaSyAiDwiJQfKT6Q1FWbQZMnszgY52mE-RuVs",
+  authDomain: "endless-runner-leaderboard.firebaseapp.com",
+  databaseURL: "https://endless-runner-leaderboard-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "endless-runner-leaderboard",
+  storageBucket: "endless-runner-leaderboard.firebasestorage.app",
+  messagingSenderId: "968159011851",
+  appId: "1:968159011851:web:f22eaed9825d86e780530e",
+  measurementId: "G-33MQ8R02PF"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// Canvas setup
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// Game variables
+let player = { x:50, y:250, width:30, height:40, dy:0 };
+let gravity = 0.8;
+let jumpForce = -16;
+let obstacles = [];
+let coins = [];
+let obstacleSpeed = 4;
+let frame = 0;
+let score = 0;
+let coinCount = 0;
+let gameOver = false;
+
+// Background layers for parallax
+let bgLayers = [
+  { x:0, speed:1, color:"#b0e0e6" }, // clouds
+  { x:0, speed:2, color:"#87ceeb" }, // sky gradient
+  { x:0, speed:3, color:"#228B22" }  // ground
+];
+
+// Jump input
+document.addEventListener("keydown", jump);
+document.addEventListener("touchstart", jump);
+function jump(){ if(player.y===250) player.dy=jumpForce; }
+
+// Obstacles
+function createObstacle(){
+  let height = Math.random()*50+20;
+  obstacles.push({ x:canvas.width, y:280-height, width:25, height:height });
+}
+
+// Coins
+function createCoin(){
+  let yPos = Math.random()*150+80;
+  coins.push({ x:canvas.width, y:yPos, radius:8 });
+}
+
+// Save score to Firebase
+function saveScore(playerName, playerScore){
+  const scoresRef = db.ref("scores");
+  const newScoreRef = scoresRef.push();
+  newScoreRef.set({ name: playerName, score: playerScore });
+  loadLeaderboard();
+}
+
+// Load top 100
+function loadLeaderboard(){
+  const scoresRef = db.ref("scores").orderByChild("score").limitToLast(100);
+  scoresRef.once("value", snapshot=>{
+    let scores=[];
+    snapshot.forEach(child=>{ scores.push(child.val()); });
+    scores.sort((a,b)=>b.score-a.score);
+    const list = document.getElementById("scoresList");
+    list.innerHTML="";
+    scores.forEach(s=>{ list.innerHTML+=`<li>${s.name}: ${s.score}</li>`; });
+  });
+}
+
+// Update game loop
+function update(){
+  if(gameOver) return;
+
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // Draw parallax background
+  bgLayers.forEach(layer=>{
+    layer.x -= layer.speed;
+    if(layer.x<=-canvas.width) layer.x=0;
+    ctx.fillStyle = layer.color;
+    ctx.fillRect(layer.x,0,canvas.width,canvas.height);
+    ctx.fillRect(layer.x+canvas.width,0,canvas.width,canvas.height);
+  });
+
+  // Update player
+  player.dy += gravity;
+  player.y += player.dy;
+  if(player.y>250){ player.y=250; player.dy=0; }
+
+  // Draw player
+  ctx.fillStyle="orange";
+  ctx.fillRect(player.x,player.y,player.width,player.height);
+  ctx.fillStyle="white";
+  ctx.fillRect(player.x+5,player.y+10,5,5);
+  ctx.fillRect(player.x+20,player.y+10,5,5);
+  ctx.strokeStyle="black";
+  ctx.beginPath();
+  ctx.moveTo(player.x+5,player.y+30);
+  ctx.quadraticCurveTo(player.x+15,player.y+35,player.x+25,player.y+30);
+  ctx.stroke();
+
+  // Obstacles
+  if(frame%90===0) createObstacle();
+  obstacles.forEach((ob,index)=>{
+    ob.x-=obstacleSpeed;
+    ctx.fillStyle="#228B22";
+    ctx.fillRect(ob.x,ob.y,ob.width,ob.height);
+    ctx.fillStyle="rgba(0,0,0,0.2)";
+    ctx.fillRect(ob.x,ob.y,5,ob.height);
+
+    if(player.x<ob.x+ob.width && player.x+player.width>ob.x && player.y<ob.y+ob.height && player.y+player.height>ob.y){
+      gameOver=true;
+      let name = prompt("Game Over! Enter your name:","Player");
+      saveScore(name,score);
+      location.reload();
+    }
+
+    if(ob.x+ob.width<0) obstacles.splice(index,1);
+  });
+
+  // Coins
+  if(frame%150===0) createCoin();
+  coins.forEach((coin,index)=>{
+    coin.x -= obstacleSpeed;
+    ctx.fillStyle="gold";
+    ctx.beginPath();
+    ctx.arc(coin.x,coin.y,coin.radius,0,2*Math.PI);
+    ctx.fill();
+
+    // Collision
+    if(player.x<coin.x+coin.radius && player.x+player.width>coin.x-coin.radius &&
+       player.y<coin.y+coin.radius && player.y+player.height>coin.y-coin.radius){
+      coinCount++;
+      coins.splice(index,1);
+    }
+
+    if(coin.x+coin.radius<0) coins.splice(index,1);
+  });
+
+  // Update scores
+  score+=1;
+  document.getElementById("score").innerText="Score: "+score;
+  document.getElementById("coins").innerText="Coins: "+coinCount;
+
+  frame++;
+  requestAnimationFrame(update);
+}
+
+loadLeaderboard();
+update();
+</script>
+</body>
+</html>
